@@ -30,7 +30,7 @@
     "scan_area": {
       "suggested_key": {
         "default": "Alt+S",
-        "mac": "Alt+S"
+        "mac": "Command+Shift+S"
       },
       "description": "Start Scan Area"
     }

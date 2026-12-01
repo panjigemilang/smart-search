@@ -14,14 +14,14 @@
     
     <main>  
       <div class="scan-container">
-        <button id="scan-btn" class="scan-btn">
+        <button id="scan-btn" class="scan-btn" title="Scan Area (Enter)">
           <div class="scan-ring"></div>
           <span class="scan-icon">⤧</span>
         </button>
-        <p class="status-text">Tap to Scan Area</p>
+        <p id="status-text" class="status-text">Tap or press <kbd id="scan-key-badge" class="popup-kbd">↩</kbd> to Scan Area</p>
       </div>    
       <p id="yandex-hint" class="hint-text" style="display: none; color: #fbbf24; border-color: rgba(251, 191, 36, 0.2);">
-        <span style="font-size: 16px;">⚠️</span> <b>Note:</b> After scanning, press <b>Ctrl + V</b> in the new Yandex tab to paste the image.
+        <span style="font-size: 16px;">⚠️</span> <b>Note:</b> After scanning, press <b id="paste-shortcut">Ctrl + V</b> in the new Yandex tab to paste the image.
       </p>
       <div class="settings">
         <div class="setting-row">
@@ -39,9 +39,9 @@
           </label>
         </div>
       </div>      
-      <p class="shortcut-hint">
-        Shortcut: <b>Alt + S</b> to scan instantly
-      </p>
+      <button id="shortcut-hint" class="shortcut-hint" type="button" title="Customize extension shortcuts">
+        Shortcut: <b id="scan-shortcut">Alt + S</b> to scan instantly
+      </button>
     </main>
   </div>
   <script src="popup.js"></script>

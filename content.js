@@ -1,5 +1,9 @@
-if (!window.smartSearchInjected) {
+if (!window.smartSearchInjected || window.smartSearchRuntimeId !== chrome.runtime.id) {
+  if (typeof window.smartSearchCleanup === 'function') {
+    window.smartSearchCleanup();
+  }
   window.smartSearchInjected = true;
+  window.smartSearchRuntimeId = chrome.runtime.id;
 
   let overlay = null;
   let canvas = null;
@@ -12,6 +16,13 @@ if (!window.smartSearchInjected) {
   let startY = 0;
   let selection = { x: 0, y: 0, w: 0, h: 0 };
 
+  const isMac = (navigator.userAgentData && navigator.userAgentData.platform)
+    ? navigator.userAgentData.platform === 'macOS'
+    : /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+  const modEnterKbd = isMac ? '⌘↩' : 'Ctrl+↩';
+  const modCopyKbd = isMac ? '⌘C' : 'Ctrl+C';
+  const modShiftCopyKbd = isMac ? '⌘⇧C' : 'Ctrl+Shift+C';
+
   // Listeners
   chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === 'init_crop') {
@@ -20,6 +31,16 @@ if (!window.smartSearchInjected) {
     }
     return true;
   });
+
+  function createToolbarButton({ className, icon, shortcutLabel, title, onClick }) {
+    const btn = document.createElement('button');
+    if (className) btn.className = className;
+    btn.type = 'button';
+    btn.title = title;
+    btn.innerHTML = `${icon}<kbd class="smart-search-kbd">${shortcutLabel}</kbd>`;
+    btn.onclick = onClick;
+    return btn;
+  }
 
   function createOverlay() {
     if (overlay) return; // Prevent duplicates if logic fails
@@ -37,26 +58,32 @@ if (!window.smartSearchInjected) {
     toolbar.style.display = 'none'; // hidden initially
     
     // SVGs
-    const checkIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-    const closeIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
-    const translateIcon = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 8l6 6M4 14l6-6 2 2M2 5h12M7 2v3M22 22l-5-10-5 10M14 18h6"/></svg>`;
+    const checkIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+    const closeIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
+    const translateIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 8l6 6M4 14l6-6 2 2M2 5h12M7 2v3M22 22l-5-10-5 10M14 18h6"/></svg>`;
 
-    const searchBtn = document.createElement('button');
-    searchBtn.className = 'primary';
-    searchBtn.innerHTML = checkIcon;
-    searchBtn.title = 'Search';
-    searchBtn.onclick = performSearch;
+    const searchBtn = createToolbarButton({
+      className: 'primary',
+      icon: checkIcon,
+      shortcutLabel: isMac ? '⌘↩' : '↩',
+      title: isMac ? 'Search (Return / ⌘↩ / S)' : 'Search (Enter / Ctrl+Enter / S)',
+      onClick: performSearch
+    });
 
-    const translateBtn = document.createElement('button');
-    translateBtn.className = 'translate';
-    translateBtn.innerHTML = translateIcon;
-    translateBtn.title = 'Translate Text';
-    translateBtn.onclick = performTranslate;
-    
-    const cancelBtn = document.createElement('button');
-    cancelBtn.innerHTML = closeIcon;
-    cancelBtn.title = 'Close';
-    cancelBtn.onclick = closeOverlay;
+    const translateBtn = createToolbarButton({
+      className: 'translate',
+      icon: translateIcon,
+      shortcutLabel: isMac ? '⌥T' : 'T',
+      title: isMac ? 'Translate Text (T / ⌥T / ⇧↩)' : 'Translate Text (T / Alt+T / Shift+Enter)',
+      onClick: performTranslate
+    });
+
+    const cancelBtn = createToolbarButton({
+      icon: closeIcon,
+      shortcutLabel: 'Esc',
+      title: isMac ? 'Close (Esc / ⌘.)' : 'Close (Esc)',
+      onClick: closeOverlay
+    });
     
     toolbar.appendChild(cancelBtn);
     toolbar.appendChild(translateBtn);
@@ -69,7 +96,7 @@ if (!window.smartSearchInjected) {
     dimLabel.style.display = 'none';
     overlay.appendChild(dimLabel);
     
-    document.body.appendChild(overlay);
+    (document.body || document.documentElement).appendChild(overlay);
     
     ctx = canvas.getContext('2d');
     
@@ -77,12 +104,58 @@ if (!window.smartSearchInjected) {
     canvas.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+
+    window.smartSearchCleanup = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (overlay) {
+        overlay.remove();
+        overlay = null;
+      }
+    };
+  }
+
+  function isCropOverlayActive() {
+    return Boolean(overlay && overlay.style.display === 'block');
+  }
+
+  function hasValidSelection() {
+    return !isDragging && selection.w > 10 && selection.h > 10;
   }
 
   function onKeyDown(e) {
-    if (e.key === 'Escape') {
+    if (!isCropOverlayActive()) return;
+
+    if (e.key === 'Escape' || (isMac && e.metaKey && e.key === '.')) {
+      e.preventDefault();
+      e.stopPropagation();
       closeOverlay();
+      return;
+    }
+
+    if (!hasValidSelection()) return;
+
+    const isSearchShortcut =
+      (e.key === 'Enter' && !e.shiftKey) ||
+      (e.code === 'KeyS' && !e.ctrlKey && !e.shiftKey && (!e.metaKey || isMac));
+
+    if (isSearchShortcut) {
+      e.preventDefault();
+      e.stopPropagation();
+      performSearch();
+      return;
+    }
+
+    const isTranslateShortcut =
+      (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) ||
+      (e.code === 'KeyT' && !e.ctrlKey && !e.metaKey && !e.shiftKey);
+
+    if (isTranslateShortcut) {
+      e.preventDefault();
+      e.stopPropagation();
+      performTranslate();
     }
   }
 
@@ -120,6 +193,10 @@ if (!window.smartSearchInjected) {
       if (dim) dim.style.display = 'none';
       
       draw();
+    };
+    screenshotImage.onerror = () => {
+      showToast('Failed to load captured screen image.', true);
+      closeOverlay();
     };
     screenshotImage.src = dataUrl;
   }
@@ -212,8 +289,8 @@ if (!window.smartSearchInjected) {
         // Show toolbar near selection
         toolbar.style.display = 'flex';
         
-        const toolbarHeight = 50;
-        const toolbarHalfWidth = 100; // Half width (~200px / 2)
+        const toolbarHeight = toolbar.offsetHeight || 48;
+        const toolbarHalfWidth = (toolbar.offsetWidth || 210) / 2;
         
         // Vertical position: prefer below selection, fallback to above
         let top = selection.y + selection.h + 10;
@@ -268,7 +345,8 @@ if (!window.smartSearchInjected) {
                     ]);
                     
                     // Show success toast
-                    showToast('Image Copied! Press Ctrl+V in the new tab.');
+                    const pasteKey = isMac ? '⌘+V' : 'Ctrl+V';
+                    showToast(`Image Copied! Press ${pasteKey} in the new tab.`);
                     
                 } catch (err) {
                     console.error('Clipboard write failed', err);
@@ -437,6 +515,32 @@ if (!window.smartSearchInjected) {
     return '';
   }
 
+  function isPrimaryModifier(e) {
+    return isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  }
+
+  function isCancelKey(e) {
+    return e.key === 'Escape' || (isMac && e.metaKey && e.key === '.');
+  }
+
+  function attachModalShortcuts(modalEl, onShortcut) {
+    const onModalKeyDown = (e) => {
+      if (!document.body.contains(modalEl)) {
+        window.removeEventListener('keydown', onModalKeyDown, true);
+        return;
+      }
+      onShortcut(e);
+    };
+
+    const closeModal = () => {
+      window.removeEventListener('keydown', onModalKeyDown, true);
+      modalEl.remove();
+    };
+
+    window.addEventListener('keydown', onModalKeyDown, true);
+    return closeModal;
+  }
+
   async function showLensTranslateViewer(croppedDataUrl, imgWidth, imgHeight, lines, initialLang = 'en') {
     const existing = document.querySelector('.smart-search-lens-overlay, .smart-search-modal-overlay');
     if (existing) existing.remove();
@@ -464,9 +568,9 @@ if (!window.smartSearchInjected) {
             <option value="fr" ${initialLang === 'fr' ? 'selected' : ''}>Translate to French</option>
             <option value="de" ${initialLang === 'de' ? 'selected' : ''}>Translate to German</option>
           </select>
-          <button class="smart-search-btn smart-search-btn-secondary" id="lens-toggle-btn" style="padding: 6px 12px; font-size: 12px;">Show Original</button>
-          <button class="smart-search-btn smart-search-btn-secondary" id="lens-google-btn" style="padding: 6px 12px; font-size: 12px;">🔍 Google Lens</button>
-          <button class="smart-search-modal-close" id="lens-close-btn" title="Close">${closeIcon}</button>
+          <button class="smart-search-btn smart-search-btn-secondary" id="lens-toggle-btn" title="Toggle Original/Translated (O)" style="padding: 6px 12px; font-size: 12px;"><span id="lens-toggle-label">Show Original</span> <kbd class="smart-search-kbd">O</kbd></button>
+          <button class="smart-search-btn smart-search-btn-secondary" id="lens-google-btn" title="Open in Google Lens (${modEnterKbd})" style="padding: 6px 12px; font-size: 12px;">🔍 Google Lens <kbd class="smart-search-kbd">${modEnterKbd}</kbd></button>
+          <button class="smart-search-modal-close" id="lens-close-btn" title="${isMac ? 'Close (Esc / ⌘.)' : 'Close (Esc)'}">${closeIcon}</button>
         </div>
       </div>
       <div class="smart-search-lens-body">
@@ -478,7 +582,7 @@ if (!window.smartSearchInjected) {
         <div class="lens-detail-text" id="lens-detail-box">
           <span>Click or hover any text pill on the image to view original & copy.</span>
         </div>
-        <button class="smart-search-btn smart-search-btn-secondary" id="lens-copy-all-btn" style="padding: 6px 14px; font-size: 12px;">📋 Copy All Text</button>
+        <button class="smart-search-btn smart-search-btn-secondary" id="lens-copy-all-btn" title="Copy All Text (${modCopyKbd})" style="padding: 6px 14px; font-size: 12px;">📋 Copy All Text <kbd class="smart-search-kbd">${modCopyKbd}</kbd></button>
       </div>
     `;
 
@@ -489,13 +593,49 @@ if (!window.smartSearchInjected) {
     const mainImg = viewer.querySelector('#lens-main-img');
     const langSelect = viewer.querySelector('#lens-lang-select');
     const toggleBtn = viewer.querySelector('#lens-toggle-btn');
+    const toggleLabel = viewer.querySelector('#lens-toggle-label');
     const googleBtn = viewer.querySelector('#lens-google-btn');
     const closeBtn = viewer.querySelector('#lens-close-btn');
     const detailBox = viewer.querySelector('#lens-detail-box');
     const copyAllBtn = viewer.querySelector('#lens-copy-all-btn');
 
-    closeBtn.onclick = () => overlay.remove();
-    overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+    const closeViewer = attachModalShortcuts(overlay, (e) => {
+      if (isCancelKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeViewer();
+        return;
+      }
+
+      if (e.target && e.target.tagName === 'SELECT') return;
+
+      if (e.code === 'KeyO' && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleBtn.click();
+        return;
+      }
+
+      if ((isPrimaryModifier(e) && e.key === 'Enter') || (e.code === 'KeyG' && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        googleBtn.click();
+        return;
+      }
+
+      const hasTextSelection = Boolean(window.getSelection && window.getSelection().toString());
+      if (
+        (isPrimaryModifier(e) && e.code === 'KeyC' && !e.shiftKey && !hasTextSelection) ||
+        (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey && !e.altKey)
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        copyAllBtn.click();
+      }
+    });
+
+    closeBtn.onclick = closeViewer;
+    overlay.onclick = (e) => { if (e.target === overlay) closeViewer(); };
 
     let isOriginalMode = false;
     let translatedPillsData = [];
@@ -562,7 +702,7 @@ if (!window.smartSearchInjected) {
 
     toggleBtn.onclick = () => {
       isOriginalMode = !isOriginalMode;
-      toggleBtn.innerText = isOriginalMode ? 'Show Translated' : 'Show Original';
+      toggleLabel.innerText = isOriginalMode ? 'Show Translated' : 'Show Original';
       imgWrapper.querySelectorAll('.lens-text-pill').forEach((pill) => {
         pill.style.display = isOriginalMode ? 'none' : 'flex';
       });
@@ -573,7 +713,7 @@ if (!window.smartSearchInjected) {
         action: 'perform_translate',
         image: croppedDataUrl
       });
-      overlay.remove();
+      closeViewer();
     };
 
     copyAllBtn.onclick = async () => {
@@ -600,7 +740,7 @@ if (!window.smartSearchInjected) {
     modal.innerHTML = `
       <div class="smart-search-modal-header">
         <h3>Smart Translate</h3>
-        <button class="smart-search-modal-close" id="st-close-btn" title="Close">${closeIcon}</button>
+        <button class="smart-search-modal-close" id="st-close-btn" title="${isMac ? 'Close (Esc / ⌘.)' : 'Close (Esc)'}">${closeIcon}</button>
       </div>
       <div class="smart-search-field-group">
         <label>Extracted Text (Selectable / Editable)</label>
@@ -622,8 +762,8 @@ if (!window.smartSearchInjected) {
         <textarea class="smart-search-textarea" id="st-translated-text" readonly placeholder="Translating...">${escapeHtml(translatedText)}</textarea>
       </div>
       <div class="smart-search-modal-actions">
-        <button class="smart-search-btn smart-search-btn-secondary" id="st-copy-btn">📋 Copy Text</button>
-        <button class="smart-search-btn smart-search-btn-primary" id="st-google-btn">🌐 Open in Google Translate</button>
+        <button class="smart-search-btn smart-search-btn-secondary" id="st-copy-btn" title="Copy Text (${modShiftCopyKbd})">📋 Copy Text <kbd class="smart-search-kbd">${modShiftCopyKbd}</kbd></button>
+        <button class="smart-search-btn smart-search-btn-primary" id="st-google-btn" title="Open in Google Translate (${modEnterKbd})">🌐 Open in Google Translate <kbd class="smart-search-kbd">${modEnterKbd}</kbd></button>
       </div>
     `;
 
@@ -637,8 +777,30 @@ if (!window.smartSearchInjected) {
     const copyBtn = modal.querySelector('#st-copy-btn');
     const googleBtn = modal.querySelector('#st-google-btn');
 
-    closeBtn.onclick = () => modalOverlay.remove();
-    modalOverlay.onclick = (e) => { if (e.target === modalOverlay) modalOverlay.remove(); };
+    const closeModal = attachModalShortcuts(modalOverlay, (e) => {
+      if (isCancelKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeModal();
+        return;
+      }
+
+      if (isPrimaryModifier(e) && e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        googleBtn.click();
+        return;
+      }
+
+      if (isPrimaryModifier(e) && e.shiftKey && e.code === 'KeyC') {
+        e.preventDefault();
+        e.stopPropagation();
+        copyBtn.click();
+      }
+    });
+
+    closeBtn.onclick = closeModal;
+    modalOverlay.onclick = (e) => { if (e.target === modalOverlay) closeModal(); };
 
     const updateTranslation = async () => {
       const text = originalInput.value.trim();
@@ -676,7 +838,7 @@ if (!window.smartSearchInjected) {
       const lang = langSelect.value;
       const url = `https://translate.google.com/?sl=auto&tl=${lang}&text=${encodeURIComponent(text)}&op=translate`;
       chrome.runtime.sendMessage({ action: 'open_url', url: url });
-      modalOverlay.remove();
+      closeModal();
     };
   }
 
@@ -695,30 +857,46 @@ if (!window.smartSearchInjected) {
     modal.innerHTML = `
       <div class="smart-search-modal-header">
         <h3>No Text Detected</h3>
-        <button class="smart-search-modal-close" id="st-close-btn">${closeIcon}</button>
+        <button class="smart-search-modal-close" id="st-close-btn" title="${isMac ? 'Close (Esc / ⌘.)' : 'Close (Esc)'}">${closeIcon}</button>
       </div>
       <p style="color: #cbd5e1; font-size: 14px; margin: 8px 0 16px; line-height: 1.5;">
         No readable text was detected in the selected cropped area. You can try selecting an area with clearer text or open the image in Google Lens Translate.
       </p>
       <div class="smart-search-modal-actions">
-        <button class="smart-search-btn smart-search-btn-secondary" id="st-cancel-btn">Close</button>
-        <button class="smart-search-btn smart-search-btn-primary" id="st-lens-btn">🔍 Open in Google Lens</button>
+        <button class="smart-search-btn smart-search-btn-secondary" id="st-cancel-btn">Close <kbd class="smart-search-kbd">Esc</kbd></button>
+        <button class="smart-search-btn smart-search-btn-primary" id="st-lens-btn">🔍 Open in Google Lens <kbd class="smart-search-kbd">${isMac ? '⌘↩' : '↩'}</kbd></button>
       </div>
     `;
 
     modalOverlay.appendChild(modal);
     document.body.appendChild(modalOverlay);
 
-    modal.querySelector('#st-close-btn').onclick = () => modalOverlay.remove();
-    modal.querySelector('#st-cancel-btn').onclick = () => modalOverlay.remove();
-    modalOverlay.onclick = (e) => { if (e.target === modalOverlay) modalOverlay.remove(); };
+    const lensBtn = modal.querySelector('#st-lens-btn');
+    const closeModal = attachModalShortcuts(modalOverlay, (e) => {
+      if (isCancelKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeModal();
+        return;
+      }
 
-    modal.querySelector('#st-lens-btn').onclick = () => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        lensBtn.click();
+      }
+    });
+
+    modal.querySelector('#st-close-btn').onclick = closeModal;
+    modal.querySelector('#st-cancel-btn').onclick = closeModal;
+    modalOverlay.onclick = (e) => { if (e.target === modalOverlay) closeModal(); };
+
+    lensBtn.onclick = () => {
       chrome.runtime.sendMessage({
         action: 'perform_translate',
         image: croppedDataUrl
       });
-      modalOverlay.remove();
+      closeModal();
     };
   }
 

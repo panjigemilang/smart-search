@@ -44,12 +44,12 @@
   bottom: 30px;
   left: 50%;
   transform: translateX(-50%);
-  display: flex !important;
+  display: flex;
   flex-direction: row !important;
-  gap: 12px;
+  gap: 8px;
   background: rgba(15, 23, 42, 0.95);
   backdrop-filter: blur(16px);
-  padding: 8px 16px;
+  padding: 6px 10px;
   border-radius: 9999px; /* Fully rounded pill */
   border: 1px solid rgba(255,255,255,0.15);
   box-shadow: 0 8px 32px rgba(0,0,0,0.5);
@@ -58,29 +58,49 @@
   justify-content: center;
   width: auto;
   min-width: 140px;
-  max-width: 240px;
-  height: 48px; /* Fixed compact height */
+  max-width: 90vw;
+  height: 46px; /* Fixed compact height */
   box-sizing: border-box;
 }
 
 .smart-search-toolbar button {
-  background: transparent;
+  background: rgba(255, 255, 255, 0.06);
   border: none;
-  border-radius: 50%; /* Circular buttons */
-  width: 32px;
+  border-radius: 9999px;
+  width: auto;
   height: 32px;
-  padding: 0;
+  padding: 0 10px;
+  gap: 5px;
   display: flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
   transition: all 0.2s;
   color: #cbd5e1;
+  font-family: system-ui, -apple-system, sans-serif;
 }
 
 .smart-search-toolbar button:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.14);
   color: #fff;
-  transform: scale(1.1);
+  transform: scale(1.05);
+}
+
+.smart-search-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: system-ui, -apple-system, sans-serif;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: inherit;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
 }
 
 .smart-search-toolbar button.primary {

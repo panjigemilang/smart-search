@@ -65,35 +65,67 @@ async function uploadToYandex(blob) {
   return uploadToGoogle(blob);
 }
 
-async function startCaptureFlow() {
-  try {
-    const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-    const activeTab = tabs[0];
-    if (!activeTab || !activeTab.id) return;
+function isRestrictedUrl(url) {
+  if (!url) return false;
+  return (
+    url.startsWith('chrome://') ||
+    url.startsWith('chrome-extension://') ||
+    url.startsWith('edge://') ||
+    url.startsWith('about:') ||
+    url.startsWith('devtools://') ||
+    url.startsWith('view-source:') ||
+    url.includes('chrome.google.com/webstore') ||
+    url.includes('chromewebstore.google.com')
+  );
+}
 
-    // Guard against restricted browser system URLs where content scripts are forbidden
-    if (activeTab.url && (
-      activeTab.url.startsWith('chrome://') ||
-      activeTab.url.startsWith('chrome-extension://') ||
-      activeTab.url.startsWith('edge://') ||
-      activeTab.url.startsWith('about:') ||
-      activeTab.url.includes('chrome.google.com/webstore')
-    )) {
-      console.warn('Smart Search cannot run on restricted system pages:', activeTab.url);
-      return;
+async function resolveActiveTab(tabId) {
+  if (typeof tabId === 'number') {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab && tab.id) return tab;
+    } catch (err) {
+      console.warn('Could not resolve tab by id:', err);
+    }
+  }
+
+  let tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tabs || tabs.length === 0) {
+    tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  }
+  return tabs && tabs[0] ? tabs[0] : null;
+}
+
+async function startCaptureFlow(targetTabId = null) {
+  try {
+    const activeTab = await resolveActiveTab(targetTabId);
+    if (!activeTab || !activeTab.id) {
+      return { ok: false, error: 'No active browser tab found.' };
     }
 
-    const dataUrl = await new Promise((resolve) => {
-      chrome.tabs.captureVisibleTab(null, { format: 'png' }, (result) => {
+    // Guard against restricted browser system URLs where content scripts are forbidden
+    const tabUrl = activeTab.url || activeTab.pendingUrl;
+    if (isRestrictedUrl(tabUrl)) {
+      const error = 'Cannot scan Chrome system or Web Store pages. Open a normal webpage first.';
+      console.warn('Smart Search cannot run on restricted system pages:', tabUrl);
+      return { ok: false, error };
+    }
+
+    const captureResult = await new Promise((resolve) => {
+      chrome.tabs.captureVisibleTab(activeTab.windowId ?? null, { format: 'png' }, (result) => {
         if (chrome.runtime.lastError) {
-          console.error('Screen capture error:', chrome.runtime.lastError.message);
-          return resolve(null);
+          resolve({ error: chrome.runtime.lastError.message });
+          return;
         }
-        resolve(result);
+        resolve({ dataUrl: result });
       });
     });
 
-    if (!dataUrl) return;
+    if (!captureResult || !captureResult.dataUrl) {
+      const error = (captureResult && captureResult.error) || 'Screen capture failed.';
+      console.warn('Screen capture error:', error);
+      return { ok: false, error };
+    }
 
     // Inject CSS and script cleanly
     try {
@@ -106,26 +138,42 @@ async function startCaptureFlow() {
         files: ['content.js']
       });
     } catch (injectErr) {
-      console.warn('Script injection skipped or failed:', injectErr);
+      const rawMsg = (injectErr && injectErr.message) || '';
+      const isRestrictedErr =
+        rawMsg.includes('chrome://') ||
+        rawMsg.includes('Cannot access contents of') ||
+        rawMsg.includes('extensions gallery') ||
+        rawMsg.includes('chrome-extension://');
+      const friendlyError = isRestrictedErr
+        ? 'Cannot scan Chrome system, New Tab, or Web Store pages. Open a normal webpage first.'
+        : (rawMsg || 'Cannot inject overlay into this page.');
+      console.warn('Script injection skipped:', rawMsg || injectErr);
+      return { ok: false, error: friendlyError };
     }
 
     // Safely send message with error handling for connection rejections
     try {
       await chrome.tabs.sendMessage(activeTab.id, {
         action: 'init_crop',
-        image: dataUrl
+        image: captureResult.dataUrl
       });
+      return { ok: true };
     } catch (msgErr) {
-      console.warn('Could not send init_crop to active tab:', msgErr);
+      console.error('Could not send init_crop to active tab:', msgErr);
+      return { ok: false, error: 'Could not initialize scan overlay. Try refreshing this tab.' };
     }
   } catch (err) {
     console.error('Error during screen capture flow:', err);
+    return { ok: false, error: err.message || 'Unexpected error starting scan.' };
   }
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'start_capture') {
-    startCaptureFlow();
+    startCaptureFlow(request.tabId)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : 'Capture failed.' }));
+    return true;
   }
   
   if (request.action === 'open_url') {
@@ -145,8 +193,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 });
 
-chrome.commands.onCommand.addListener((command) => {
+chrome.commands.onCommand.addListener((command, tab) => {
   if (command === 'scan_area') {
-    startCaptureFlow();
+    startCaptureFlow(tab && tab.id);
   }
 });
